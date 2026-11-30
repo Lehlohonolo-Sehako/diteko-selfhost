@@ -4,7 +4,7 @@
 # the public diteko-selfhost repository. Run it after your flows are deployed to a test Connect
 # instance; it only talks to Diteko, so AWS credentials stay in the steps before it.
 #
-#   - uses: Lehlohonolo-Sehako/diteko-selfhost/gate@v0.4.1
+#   - uses: Lehlohonolo-Sehako/diteko-selfhost/gate@v0.4.2
 #     with:
 #       diteko-url: ${{ vars.DITEKO_URL }}
 #       api-key: ${{ secrets.DITEKO_API_KEY }}
@@ -52,10 +52,14 @@ inputs:
     description: Seconds to wait for each Connect run.
     required: false
     default: '1800'
+  triage:
+    description: When the gate fails, say why each failed live test failed (diteko triage). Rules only; no model calls.
+    required: false
+    default: 'false'
   diteko-version:
     description: The diteko package to install (a pip version specifier).
     required: false
-    default: '>=0.10,<1'
+    default: '>=0.11,<1'
 
 outputs:
   result:
@@ -108,6 +112,13 @@ runs:
         result="$(python -c 'import json,sys; print(json.load(open(sys.argv[1]))["result"])' "$OUT/diteko-gate.json" 2>/dev/null || echo config)"
         echo "result=$result" >> "$GITHUB_OUTPUT"
         exit "$code"
+    - name: Explain the failures
+      if: ${{ !cancelled() && inputs.triage == 'true' && steps.gate.outputs.result == 'failed' }}
+      shell: bash
+      env:
+        DITEKO_URL: ${{ inputs.diteko-url }}
+        DITEKO_API_KEY: ${{ inputs.api-key }}
+      run: diteko triage --report "${{ runner.temp }}/diteko-gate/diteko-gate.json" || true
     - name: Keep the reports
       if: always()
       uses: actions/upload-artifact@v7
