@@ -4,7 +4,7 @@
 # the public diteko-selfhost repository. Run it after your flows are deployed to a test Connect
 # instance; it only talks to Diteko, so AWS credentials stay in the steps before it.
 #
-#   - uses: Lehlohonolo-Sehako/diteko-selfhost/gate@v0.4.2
+#   - uses: Lehlohonolo-Sehako/diteko-selfhost/gate@v0.5.0
 #     with:
 #       diteko-url: ${{ vars.DITEKO_URL }}
 #       api-key: ${{ secrets.DITEKO_API_KEY }}
@@ -59,7 +59,7 @@ inputs:
   diteko-version:
     description: The diteko package to install (a pip version specifier).
     required: false
-    default: '>=0.11,<1'
+    default: '>=0.12,<1'
 
 outputs:
   result:
