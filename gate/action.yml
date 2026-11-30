@@ -1,0 +1,117 @@
+# The Diteko change review, as a GitHub Action (docs/design-note-diteko-gate.md).
+#
+# Published as Lehlohonolo-Sehako/diteko-selfhost/gate: the server release copies this folder into
+# the public diteko-selfhost repository. Run it after your flows are deployed to a test Connect
+# instance; it only talks to Diteko, so AWS credentials stay in the steps before it.
+#
+#   - uses: Lehlohonolo-Sehako/diteko-selfhost/gate@v0.4.1
+#     with:
+#       diteko-url: ${{ vars.DITEKO_URL }}
+#       api-key: ${{ secrets.DITEKO_API_KEY }}
+#       flows: |
+#         arn:aws:connect:af-south-1:123456789012:instance/…/contact-flow/…
+#
+# Exit codes, passed through as the step's result: 0 passed or unchanged, 1 a flow failed,
+# 2 stopped by a budget, 3 configuration.
+
+name: Diteko change review
+description: Review Amazon Connect flow changes against their Diteko test suites.
+author: Diteko
+branding:
+  icon: check-circle
+  color: green
+
+inputs:
+  diteko-url:
+    description: The Diteko server, for example https://diteko.internal.example.com.
+    required: true
+  api-key:
+    description: A Diteko API key (WRITE; PUBLISH_LIVE with live). Pass it from a secret.
+    required: true
+  flows:
+    description: Connect flow ids or ARNs in the test instance, one per line. Empty for every project linked to Connect.
+    required: false
+    default: ''
+  live:
+    description: Also run the affected tests on Connect. Billed by AWS.
+    required: false
+    default: 'false'
+  max-executions:
+    description: The most live tests the gate may start, across all flows. Needed with live.
+    required: false
+    default: ''
+  top:
+    description: At most this many tests per flow, in rank order.
+    required: false
+    default: ''
+  always:
+    description: Test every flow and every test, changed or not.
+    required: false
+    default: 'false'
+  timeout:
+    description: Seconds to wait for each Connect run.
+    required: false
+    default: '1800'
+  diteko-version:
+    description: The diteko package to install (a pip version specifier).
+    required: false
+    default: '>=0.10,<1'
+
+outputs:
+  result:
+    description: passed, unchanged, failed, budget or config.
+    value: ${{ steps.gate.outputs.result }}
+  report:
+    description: The folder holding diteko-gate.json, junit.xml and summary.md.
+    value: ${{ steps.gate.outputs.report }}
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v7
+      with:
+        python-version: '3.12'
+    - name: Install diteko
+      shell: bash
+      env:
+        VERSION: ${{ inputs.diteko-version }}
+      run: python -m pip install --quiet "diteko${VERSION}"
+    - name: Review the flows
+      id: gate
+      shell: bash
+      env:
+        DITEKO_URL: ${{ inputs.diteko-url }}
+        DITEKO_API_KEY: ${{ inputs.api-key }}
+        FLOWS: ${{ inputs.flows }}
+        LIVE: ${{ inputs.live }}
+        MAX_EXECUTIONS: ${{ inputs.max-executions }}
+        TOP: ${{ inputs.top }}
+        ALWAYS: ${{ inputs.always }}
+        TIMEOUT: ${{ inputs.timeout }}
+        OUT: ${{ runner.temp }}/diteko-gate
+      run: |
+        set -uo pipefail
+        args=(gate --out "$OUT" --timeout "$TIMEOUT")
+        flows=0
+        while IFS= read -r flow; do
+          flow="$(printf '%s' "$flow" | tr -d '[:space:]')"
+          [ -n "$flow" ] && { args+=(--flow "$flow"); flows=$((flows + 1)); }
+        done <<< "$FLOWS"
+        [ "$flows" -eq 0 ] && args+=(--all)
+        [ "$LIVE" = "true" ] && args+=(--live)
+        [ -n "$MAX_EXECUTIONS" ] && args+=(--max-executions "$MAX_EXECUTIONS")
+        [ -n "$TOP" ] && args+=(--top "$TOP")
+        [ "$ALWAYS" = "true" ] && args+=(--always)
+        diteko "${args[@]}"
+        code=$?
+        echo "report=$OUT" >> "$GITHUB_OUTPUT"
+        result="$(python -c 'import json,sys; print(json.load(open(sys.argv[1]))["result"])' "$OUT/diteko-gate.json" 2>/dev/null || echo config)"
+        echo "result=$result" >> "$GITHUB_OUTPUT"
+        exit "$code"
+    - name: Keep the reports
+      if: always()
+      uses: actions/upload-artifact@v7
+      with:
+        name: diteko-gate
+        path: ${{ runner.temp }}/diteko-gate
+        if-no-files-found: ignore
